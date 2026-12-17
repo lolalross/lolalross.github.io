@@ -1,0 +1,18 @@
+body {
+  background-color: #ffeef5;
+  color: #46182f;
+  font-family: Arial;
+}
+h1 {
+  color: #b8256b;
+  font-family: Georgia;
+}
+.intro {
+width: 600px;
+margin: 0 auto;
+text-align:center; }
+.styles {
+    background-color: white;
+    padding: 20px;
+    border-radius: 20px;
+}

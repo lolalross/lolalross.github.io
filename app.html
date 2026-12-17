@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5, 6, 7, 8! A dance memory game</title>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#46182f; --muted:#7d4a63; --paper:#ffeef5; --line:#f5c6da; --accent:#b8256b; --soft:#ffe0ed; }
+  * { box-sizing:border-box; }
+  body { margin:0; color:var(--ink); background:var(--paper) radial-gradient(#ffd9e8 3px, transparent 3.5px) 0 0/34px 34px; font:17px/1.5 Nunito, "Trebuchet MS", sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:20px 16px 48px; }
+  a { color:var(--accent); }
+  h1 { font-size:2.1rem; line-height:1.15; margin:14px 0 4px; }
+  p { margin:0 0 14px; }
+  .stats { display:flex; flex-wrap:wrap; gap:6px 22px; margin-bottom:10px; }
+  .stats strong { font-variant-numeric:tabular-nums; }
+  .stage { position:relative; background:#fff; border:1px solid var(--line); border-radius:24px 24px 0 0; text-align:center; overflow:hidden; }
+  .stage.backward { background:#f1e4fb; }
+  #dancer svg { display:block; width:100%; height:250px; }
+  .floor { height:16px; background:var(--accent); border-radius:0 0 24px 24px; margin-bottom:14px; }
+  #status { min-height:3.2em; display:flex; align-items:center; justify-content:center; margin:0; padding:10px 14px 0; font-weight:800; font-size:1.15rem; }
+  .part { transition:transform .16s ease-out; }
+  .spin { animation:spin .42s linear; transform-origin:100px 110px; }
+  @keyframes spin { 50% { transform:scaleX(-1); } }
+  .moves { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin:14px 0; }
+  button { font:inherit; font-weight:800; color:var(--ink); cursor:pointer; border-radius:20px; border:2px solid var(--line); background:#fff; padding:8px; }
+  .moves button svg { display:block; width:100%; height:72px; pointer-events:none; }
+  .moves button.lit { background:#ffc2da; border-color:var(--accent); }
+  .moves button.wrong { background:#e7d3f5; border-color:#6b2f92; }
+  .moves button[aria-disabled=true]:not(.lit) { opacity:.65; cursor:default; }
+  .moves button.locked { opacity:.35; }
+  .controls { display:flex; gap:10px; }
+  .controls button { padding:11px 22px; border-radius:24px; }
+  #start { flex:1; background:var(--accent); border-color:var(--accent); color:#fff; }
+  #start:disabled { opacity:.55; cursor:default; }
+  button:focus-visible { outline:3px solid #6b2f92; outline-offset:2px; }
+  .how { margin-top:20px; color:var(--muted); }
+  @media (prefers-reduced-motion:reduce) { .part { transition:none; } .spin { animation:none; } }
+</style>
+</head>
+<body>
+<main>
+  <a href="scratch.html">Back to my page</a>
+  <h1>5, 6, 7, 8! <span aria-hidden="true">🎀</span></h1>
+  <p>Watch the routine, then dance it back. It gets one move longer every round.</p>
+  <div class="stats">
+    <span>Round <strong id="round">1</strong></span>
+    <span>Score <strong id="score">0</strong></span>
+    <span>Best <strong id="best">0</strong></span>
+    <span id="lives"></span>
+  </div>
+  <div class="stage" id="stage">
+    <p id="status" aria-live="polite">Ready when you are!</p>
+    <div id="dancer"></div>
+  </div>
+  <div class="floor"></div>
+  <div class="moves" id="moves"></div>
+  <div class="controls">
+    <button id="start">Start the music</button>
+    <button id="sound" aria-pressed="true">Sound: on</button>
+  </div>
+  <div class="how">
+    <p>Tap the moves or press keys 1 to 6. You start with four moves. Leap unlocks in round 3 and Turn in round 5.</p>
+    <p>Every fourth round is <strong>retrograde</strong>: dance the routine backward, from the last move to the first, for double points.</p>
+  </div>
+</main>
+
+<script>
+/* ---------- EDIT ME: make this game yours ----------
+   Change the move names, the cheers and the endings. */
+const MOVES = [
+  { name:"High V",  note:523, pose:{ la:145, ra:-145, ll:10, rl:-10 } },
+  { name:"T",       note:587, pose:{ la:90, ra:-90 } },
+  { name:"Kick",    note:659, pose:{ la:90, ra:-172, rl:-112 } },
+  { name:"Hip pop", note:784, pose:{ la:52, lf:-104, ra:-150, ll:20, rl:-4, tilt:9 } },
+  { name:"Leap",    note:880, pose:{ la:115, ra:-115, ll:80, rl:-80, up:26 } },
+  { name:"Turn",    note:1047, pose:{ la:42, lf:-84, ra:-42, rf:84, rl:-52, rk:98, spin:true } }
+];
+const CHEERS = ["So clean!", "Full out!", "Hit it!", "The crowd loves you!", "Coach is smiling!", "Perfect formation!"];
+const ENDINGS = [
+  [10, "Captain material! They're naming the Spring Show after you."],
+  [6,  "You made the team! See you at the next game."],
+  [3,  "Strong audition. Run it a few more times."],
+  [0,  "Shake it off, stretch and try again."]
+];
+const STARTING_LIVES = 3;
+
+const $ = id => document.getElementById(id);
+const READY = { la:14, lf:0, ra:-14, rf:0, ll:4, lk:0, rl:-4, rk:0, tilt:0, up:0 };
+let speed = 1, sound = true, audio, resetTimer;
+let state = { mode:"idle", routine:[], round:1, score:0, lives:STARTING_LIVES, step:0 };
+
+/* ---------- The dancer: each limb is a group that rotates at its joint ---------- */
+function transforms(pose) {
+  const p = { ...READY, ...pose }, t = (deg, x, y) => `transform:rotate(${deg}deg);transform-origin:${x}px ${y}px`;
+  return { body:`transform:translateY(${-p.up}px)`, torso:t(p.tilt,100,124),
+    la:t(p.la,86,80), lf:t(p.lf,86,104), ra:t(p.ra,114,80), rf:t(p.rf,114,104),
+    ll:t(p.ll,93,126), lk:t(p.lk,93,158), rl:t(p.rl,107,126), rk:t(p.rk,107,158) };
+}
+function dancer(pose, label) {
+  const s = transforms(pose), skin = `stroke="#c98662" stroke-width="9" stroke-linecap="round"`;
+  const g = (part, inside) => `<g class="part" data-part="${part}" style="${s[part]}">${inside}</g>`;
+  const arm = (a, f, x) => g(a, `<path d="M${x} 80V104" ${skin}/>` + g(f, `<path d="M${x} 104V126" ${skin}/>`));
+  const leg = (a, k, x) => g(a, `<path d="M${x} 126V158" ${skin}/>` + g(k, `<path d="M${x} 158V186" ${skin}/><path d="M${x} 187v5" stroke="#fff" stroke-width="10" stroke-linecap="round"/><path d="M${x} 190v4" stroke="#b8256b" stroke-width="10" stroke-linecap="round"/>`));
+  return `<svg viewBox="10 0 180 202" ${label ? `role="img" aria-label="${label}"` : `aria-hidden="true"`}><g class="whole">` +
+    g("body", leg("ll","lk",93) + leg("rl","rk",107) +
+      g("torso", `<path d="M112 38q22 8 12 36q-14-8-18-26z" fill="#5b3221"/>` + arm("la","lf",86) + arm("ra","rf",114) +
+        `<path d="M85 76Q100 70 115 76L110 112L120 137Q100 146 80 137L90 112Z" fill="#e0478d"/><path d="M90 109H110V115H90Z" fill="#b8256b"/>
+         <path d="M100 64V76" ${skin}/><circle cx="100" cy="50" r="16" fill="#c98662"/>
+         <path d="M83 52Q82 30 101 31Q119 32 117 52Q110 40 98 41Q88 43 83 52Z" fill="#5b3221"/>
+         <circle cx="94" cy="52" r="1.8" fill="#46182f"/><circle cx="106" cy="52" r="1.8" fill="#46182f"/><path d="M95 58q5 4 10 0" stroke="#46182f" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+         <path d="M112 34l-9-6v12zl9-6v12z" fill="#b8256b"/>`)) + `</g></svg>`;
+}
+function strike(pose) {
+  const s = transforms(pose);
+  $("dancer").querySelectorAll(".part").forEach(el => el.style.cssText = s[el.dataset.part]);
+  const whole = $("dancer").querySelector(".whole");
+  whole.classList.remove("spin");
+  if (pose.spin) { void whole.getBoundingClientRect(); whole.classList.add("spin"); }
+}
+
+/* ---------- Sound ---------- */
+function beep(freq, length = .22, type = "triangle") {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    audio.resume();
+    const o = audio.createOscillator(), v = audio.createGain(), now = audio.currentTime;
+    o.type = type; o.frequency.value = freq;
+    v.gain.setValueAtTime(.16, now); v.gain.exponentialRampToValueAtTime(.001, now + length);
+    o.connect(v).connect(audio.destination); o.start(now); o.stop(now + length);
+  } catch (e) { /* no sound available; the game still works */ }
+}
+
+/* ---------- Game ---------- */
+const wait = ms => new Promise(done => setTimeout(done, ms * speed));
+const unlocked = () => state.round >= 5 ? 6 : state.round >= 3 ? 5 : 4;
+const isBackward = () => state.round % 4 === 0;
+const answer = () => isBackward() ? [...state.routine].reverse() : state.routine;
+const say = text => $("status").textContent = text;
+const buttons = () => [...$("moves").children];
+function readBest() { try { return Number(localStorage.getItem("danceBest")) || 0; } catch (e) { return 0; } }
+function saveBest(n) { try { localStorage.setItem("danceBest", n); } catch (e) { /* best score just won't be saved */ } }
+
+function draw() {
+  $("round").textContent = state.round;
+  $("score").textContent = state.score;
+  $("best").textContent = Math.max(readBest(), state.score);
+  $("lives").innerHTML = `Lives <strong aria-label="${state.lives}">${"💖".repeat(state.lives) || "0"}</strong>`;
+  $("stage").classList.toggle("backward", isBackward() && state.mode !== "idle");
+  $("start").disabled = state.mode !== "idle";
+  buttons().forEach((b, i) => {
+    b.classList.toggle("locked", i >= unlocked());
+    b.setAttribute("aria-disabled", state.mode !== "play" || i >= unlocked());
+  });
+}
+async function show(i, ms) {
+  strike(MOVES[i].pose); say(MOVES[i].name); beep(MOVES[i].note);
+  buttons()[i].classList.add("lit");
+  await wait(ms);
+  buttons()[i].classList.remove("lit"); strike({});
+  await wait(170);
+}
+async function perform() {
+  state.mode = "watch"; state.step = 0;
+  clearTimeout(resetTimer); strike({}); draw();
+  if (isBackward()) { say("Retrograde round! Watch, then dance it backward."); await wait(1900); }
+  for (const count of ["5", "6", "7", "8"]) { say(count); beep(330, .1, "square"); await wait(330); }
+  const ms = Math.max(300, 640 - state.round * 30);
+  for (const i of state.routine) await show(i, ms);
+  state.mode = "play"; draw();
+  say(isBackward() ? "Your turn. Last move first!" : "Your turn!");
+}
+async function nextRound() {
+  state.routine.push(Math.floor(Math.random() * unlocked()));
+  await perform();
+}
+async function press(i) {
+  if (state.mode !== "play" || i >= unlocked()) return;
+  const button = buttons()[i], right = answer()[state.step] === i;
+  strike(MOVES[i].pose);
+  button.classList.add(right ? "lit" : "wrong");
+  setTimeout(() => button.classList.remove("lit", "wrong"), 220);
+  clearTimeout(resetTimer);
+  resetTimer = setTimeout(() => strike({}), 420);
+  if (right) {
+    beep(MOVES[i].note);
+    state.step++;
+    say(`${state.step} of ${state.routine.length}`);
+    if (state.step < state.routine.length) return;
+    state.mode = "watch";
+    state.score += state.routine.length * 10 * (isBackward() ? 2 : 1);
+    draw();
+    await wait(450);
+    say(CHEERS[Math.floor(Math.random() * CHEERS.length)]);
+    await wait(950);
+    state.round++;
+    return nextRound();
+  }
+  beep(150, .4, "sawtooth");
+  state.mode = "watch"; state.lives--; draw();
+  say(`Oops! That move was ${MOVES[answer()[state.step]].name}.`);
+  await wait(1500);
+  if (state.lives > 0) { say("Let's run it again."); await wait(800); return perform(); }
+  if (state.score > readBest()) saveBest(state.score);
+  state.mode = "idle"; strike({}); draw();
+  const cleared = state.round - 1;
+  say(ENDINGS.find(e => cleared >= e[0])[1]);
+  $("start").textContent = "Dance again";
+}
+function start() {
+  if (state.mode !== "idle") return;
+  state = { mode:"watch", routine:[], round:1, score:0, lives:STARTING_LIVES, step:0 };
+  nextRound();
+}
+
+$("dancer").innerHTML = dancer({}, "Dancer");
+$("moves").innerHTML = MOVES.map((m, i) => `<button type="button">${dancer(m.pose)}${i + 1}. ${m.name}</button>`).join("");
+buttons().forEach((b, i) => b.onclick = () => press(i));
+$("start").onclick = start;
+$("sound").onclick = () => {
+  sound = !sound;
+  $("sound").textContent = `Sound: ${sound ? "on" : "off"}`;
+  $("sound").setAttribute("aria-pressed", sound);
+};
+document.addEventListener("keydown", e => {
+  if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.key >= "1" && e.key <= "6") press(Number(e.key) - 1);
+});
+draw();
+</script>
+</body>
+</html>
